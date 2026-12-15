@@ -33,6 +33,28 @@ const check =
 
 const entry = [header, face, styleLight, template, scenes, check].join("\n");
 
+// Build the three scene prompts from the same locked blocks: only the
+// bracketed slots differ, so face/style/light cannot drift by editing.
+const sceneSlots = [
+  { pose: "chin level,gaze camera", wardrobe: "rust oilskin", scene: "dawn ferry,gulls" },
+  { pose: "chin level,gaze camera", wardrobe: "wool scarf", scene: "night tram,bokeh" },
+  { pose: "chin level,gaze camera", wardrobe: "glasses up", scene: "archive,dust in key" },
+];
+const prompts = sceneSlots.map(
+  (s) =>
+    `${header}\n${face}\n${styleLight}\nPOSE:${s.pose} WARDROBE:${s.wardrobe} ` +
+    `CAMERA:85mm f/2.8,seed 5819 SCENE:${s.scene}`,
+);
+for (const p of prompts) {
+  // Invariants every generated prompt must keep, or the formula is broken.
+  for (const invariant of ["6mm scar", "mole 8mm", "silver left streak", "3200K", "seed 5819"]) {
+    if (!p.includes(invariant)) throw new Error(`prompt lost invariant: ${invariant}`);
+  }
+  if ((p.match(/#[0-9A-F]{6}/g) ?? []).length !== 4) {
+    throw new Error("prompt must carry exactly the 4 locked palette hexes");
+  }
+}
+
 // The sealed gate accepts 1..1000 characters of UTF-8 text; refuse to
 // write anything outside that window or with stray blank lines.
 if (entry.length < 1 || entry.length > 1000) {
