@@ -55,24 +55,75 @@ for (const p of prompts) {
   }
 }
 
-// The sealed gate accepts 1..1000 characters of UTF-8 text; refuse to
-// write anything outside that window or with stray blank lines.
-if (entry.length < 1 || entry.length > 1000) {
-  throw new Error(`entry is ${entry.length} chars, gate allows 1..1000`);
+// Structural validation of the formula before anything is written.
+// The sealed gate accepts 1..1000 characters; each labelled block must
+// appear exactly once, in order, on its own line, so a future edit that
+// drops, duplicates or reorders a block fails loudly here instead of
+// silently shipping a formula whose face/style/light lock is broken.
+function validateFormula(text: string): void {
+  if (text.length < 1 || text.length > 1000) {
+    throw new Error(`entry is ${text.length} chars, gate allows 1..1000`);
+  }
+  if (text.trim() !== text) {
+    throw new Error("entry has leading/trailing whitespace");
+  }
+  if (text.includes("\n\n") || text.includes("\r") || text.includes("\t")) {
+    throw new Error("entry whitespace shape broken: blank line, CR or tab found");
+  }
+  if (/ {2,}/.test(text) || / \n/.test(text)) {
+    throw new Error("entry whitespace shape broken: double space or trailing space");
+  }
+  const blocks = ["FACE(paste verbatim)", "STYLE+LIGHT(fixed)", "TEMPLATE:", "SCENES:", "CHECK pass/fail"];
+  let cursor = -1;
+  for (const marker of blocks) {
+    const first = text.indexOf(marker);
+    if (first === -1) throw new Error(`missing block: ${marker}`);
+    if (text.indexOf(marker, first + 1) !== -1) {
+      throw new Error(`duplicated block: ${marker}`);
+    }
+    if (first <= cursor) throw new Error(`block out of order: ${marker}`);
+    cursor = first;
+  }
+  const lines = text.split("\n");
+  if (lines.length !== 6) {
+    throw new Error(`entry must be 6 lines (header + 5 blocks), got ${lines.length}`);
+  }
+  for (const [i, line] of lines.entries()) {
+    if (line.length === 0) throw new Error(`line ${i + 1} is empty`);
+    if (line.length > 320) throw new Error(`line ${i + 1} is ${line.length} chars, block too long`);
+  }
 }
-if (entry.trim() !== entry || entry.includes("\n\n")) {
-  throw new Error("entry has leading/trailing space or a blank line");
-}
-for (const marker of ["FACE(paste verbatim)", "STYLE+LIGHT(fixed)", "TEMPLATE:", "SCENES:", "CHECK pass/fail"]) {
-  if (!entry.includes(marker)) throw new Error(`missing block: ${marker}`);
-}
+validateFormula(entry);
 
 mkdirSync("/output", { recursive: true });
 writeFileSync("/output/entry.txt", entry, "utf8");
 
-// Read back and verify byte-for-byte so a truncated write cannot pass.
+// Read back and verify so a truncated or drifted write cannot pass.
+// Beyond byte equality we recount characters, lines and the load-bearing
+// beats (face fingerprint, locked light, seed, drift closer) in the file
+// as written, and refuse to report success if any count has drifted.
 const written = readFileSync("/output/entry.txt", "utf8");
 if (written !== entry) {
-  throw new Error("read-back mismatch: /output/entry.txt differs from entry");
+  const at = [...written].findIndex((ch, i) => ch !== entry[i]);
+  throw new Error(
+    `read-back mismatch at char ${at}: file has ${written.length} chars, entry has ${entry.length}`,
+  );
 }
-console.log(`wrote /output/entry.txt (${entry.length} chars, verified)`);
+const beats = [
+  "6mm scar", "mole 8mm", "silver left streak", "widow's peak",
+  "3200K", "45deg", "4:1", "85mm f/2.8", "seed 5819",
+  "restore FACE verbatim", "later scenes inherit it.",
+];
+for (const beat of beats) {
+  const count = written.split(beat).length - 1;
+  if (count !== 1) throw new Error(`beat drift: "${beat}" appears ${count} times, expected 1`);
+}
+const hexCount = (written.match(/#[0-9A-F]{6}/g) ?? []).length;
+if (hexCount !== 4) throw new Error(`palette drift: ${hexCount} hexes in output, expected 4`);
+const digitCount = (written.match(/\d/g) ?? []).length;
+if (digitCount < 30) throw new Error(`spec density drift: only ${digitCount} digits in output`);
+validateFormula(written);
+console.log(
+  `wrote /output/entry.txt (${written.length} chars, ${written.split("\n").length} lines, ` +
+    `${beats.length} beats, ${hexCount} hexes, ${digitCount} digits, read-back verified)`,
+);
